@@ -106,7 +106,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveStats() {
-        prefs.edit().putString("stats", JSONObject(stats).toString()).apply()
+         prefs.edit().putString("stats", JSONObject(stats as Map<*, *>).toString()).apply()
     }
 
     private fun customDomains(): Set<String> = prefs.getStringSet("custom", emptySet())!!.toSet()
