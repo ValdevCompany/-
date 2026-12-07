@@ -12,6 +12,7 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -23,15 +24,20 @@ import android.os.Looper
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.animation.LinearInterpolator
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -113,6 +119,22 @@ private class Ico(ctx: Context, private val kind: Int, private var tint: Int) : 
                 c.drawLine(6f, 6f, 18f, 18f, p)
                 c.drawLine(18f, 6f, 6f, 18f, p)
             }
+            REFRESH -> {
+                c.drawArc(RectF(5f, 5f, 19f, 19f), -50f, 270f, false, p)
+                val a = Math.toRadians(220.0)
+                val ex = (12 + 7 * Math.cos(a)).toFloat()
+                val ey = (12 + 7 * Math.sin(a)).toFloat()
+                val tx = (-Math.sin(a)).toFloat()
+                val ty = Math.cos(a).toFloat()
+                val nx = Math.cos(a).toFloat()
+                val ny = Math.sin(a).toFloat()
+                path.moveTo(ex + tx * 3.4f, ey + ty * 3.4f)
+                path.lineTo(ex + nx * 3.2f, ey + ny * 3.2f)
+                path.lineTo(ex - nx * 3.2f, ey - ny * 3.2f)
+                path.close()
+                p.style = Paint.Style.FILL_AND_STROKE
+                c.drawPath(path, p)
+            }
         }
         c.restore()
     }
@@ -124,6 +146,106 @@ private class Ico(ctx: Context, private val kind: Int, private var tint: Int) : 
         const val DOTS = 3
         const val PLUS = 4
         const val CLOSE = 5
+        const val REFRESH = 6
+    }
+}
+
+/** Обновление страницы жестом «потянуть вниз» (без внешних библиотек). */
+private class PullLayout(ctx: Context) : FrameLayout(ctx) {
+    var canPull: () -> Boolean = { false }
+    var onRefresh: () -> Unit = {}
+    var refreshing = false
+        private set
+    private var box: View? = null
+    private var icon: View? = null
+    private val d = resources.displayMetrics.density
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+    private val threshold = 72 * d
+    private val size = 44 * d
+    private var startY = 0f
+    private var startX = 0f
+    private var pulling = false
+    private var dist = 0f
+
+    fun attach(b: View, i: View) {
+        box = b
+        icon = i
+        b.visibility = View.GONE
+    }
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (refreshing) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                startY = e.y
+                startX = e.x
+                pulling = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!canPull()) {
+                    startY = e.y
+                    startX = e.x
+                } else {
+                    val dy = e.y - startY
+                    if (dy > slop && dy > Math.abs(e.x - startX) * 1.5f) {
+                        pulling = true
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!pulling) return super.onTouchEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                dist = ((e.y - startY) * 0.5f).coerceIn(0f, threshold * 1.5f)
+                box?.apply {
+                    animate().cancel()
+                    visibility = View.VISIBLE
+                    alpha = 1f
+                    translationY = dist - size
+                }
+                icon?.rotation = dist * 3f
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                pulling = false
+                if (e.actionMasked == MotionEvent.ACTION_UP && dist >= threshold) {
+                    startSpin()
+                    onRefresh()
+                } else hide()
+                dist = 0f
+            }
+        }
+        return true
+    }
+
+    private fun startSpin() {
+        refreshing = true
+        box?.animate()?.translationY(threshold - size)?.setDuration(120)?.start()
+        spinStep()
+    }
+
+    private fun spinStep() {
+        if (!refreshing) return
+        icon?.animate()?.rotationBy(360f)?.setDuration(700)?.setInterpolator(LinearInterpolator())
+            ?.withEndAction { spinStep() }?.start()
+    }
+
+    fun stopSpin() {
+        if (!refreshing) return
+        refreshing = false
+        icon?.animate()?.cancel()
+        hide()
+    }
+
+    private fun hide() {
+        box?.animate()?.translationY(-size)?.alpha(0f)?.setDuration(160)?.withEndAction {
+            box?.visibility = View.GONE
+            box?.alpha = 1f
+        }?.start()
     }
 }
 
@@ -138,7 +260,9 @@ class MainActivity : AppCompatActivity() {
         "snapchat.com", "reddit.com", "pinterest.com", "linkedin.com", "discord.com", "twitch.tv",
         "youtube.com", "youtu.be", "t.me", "telegram.org",
         "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adnxs.com",
-        "taboola.com", "outbrain.com", "criteo.com", "scorecardresearch.com", "google-analytics.com"
+        "taboola.com", "outbrain.com", "criteo.com", "scorecardresearch.com", "google-analytics.com",
+        "googletagmanager.com", "googletagservices.com", "adservice.google.com", "hotjar.com", "mc.yandex.ru",
+        "an.yandex.ru", "amplitude.com", "mixpanel.com", "adsrvr.org", "quantserve.com", "moatads.com"
     )
 
     // Взрослый контент: ключевое слово в адресе хоста
@@ -178,7 +302,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var starIco: Ico
     private lateinit var tabBtn: TextView
     private lateinit var loadBar: ProgressBar
-    private lateinit var frame: FrameLayout
+    private lateinit var frame: PullLayout
     private lateinit var lockView: LinearLayout
     private lateinit var lockMsg: TextView
     private lateinit var tabsView: LinearLayout
@@ -294,8 +418,32 @@ class MainActivity : AppCompatActivity() {
 
     private fun searchUrl(q: String, ai: Boolean = false): String {
         val e = URLEncoder.encode(q, "UTF-8")
-        return if (ai || useGoogle) "https://www.google.com/search?safe=active&q=$e" + (if (ai) "&udm=50" else "")
+        return if (ai || useGoogle) "https://www.google.com/search?safe=active&pws=0&q=$e" + (if (ai) "&udm=50" else "")
         else "https://duckduckgo.com/?kp=1&q=$e"
+    }
+
+    private fun isGoogleSearch(u: Uri): Boolean {
+        val h = (u.host ?: "").lowercase()
+        return (h == "google.com" || h.endsWith(".google.com")) && (u.path ?: "").startsWith("/search")
+    }
+
+    // Приватный поиск: перед поиском убираем cookie входа в аккаунт Google,
+    // чтобы Google не записывал запрос в историю аккаунта. Согласие на cookie сохраняем.
+    private fun scrubGoogle() {
+        if (!prefs.getBoolean("gpriv", true)) return
+        val cm = CookieManager.getInstance()
+        val keep = setOf("SOCS", "CONSENT")
+        for (u in listOf("https://www.google.com", "https://google.com", "https://accounts.google.com")) {
+            val all = cm.getCookie(u) ?: continue
+            all.split(";").forEach { kv ->
+                val n = kv.substringBefore("=").trim()
+                if (n.isNotEmpty() && n !in keep) {
+                    cm.setCookie(u, "$n=; Max-Age=0; Path=/; Secure")
+                    cm.setCookie(u, "$n=; Max-Age=0; Path=/; Domain=.google.com; Secure")
+                }
+            }
+        }
+        cm.flush()
     }
 
     private fun blockPage(host: String, why: String) =
@@ -369,6 +517,7 @@ $form
             t.contains(".") && !t.contains(" ") -> "https://$t"
             else -> searchUrl(t)
         }
+        if (isGoogleSearch(Uri.parse(url))) scrubGoogle()
         web.loadUrl(url)
         urlBar.clearFocus()
         rootView.requestFocus()
@@ -571,6 +720,12 @@ $form
         s.allowFileAccess = false
         s.mediaPlaybackRequiresUserGesture = true
         s.setSupportMultipleWindows(false)
+        s.saveFormData = false
+        s.setGeolocationEnabled(false)
+        s.setNeedInitialFocus(false)
+        s.loadsImagesAutomatically = true
+        s.cacheMode = WebSettings.LOAD_DEFAULT
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, false)
         // Обычный мобильный Chrome вместо урезанного WebView: сайты и Google грузятся полноценно
         s.userAgentString = s.userAgentString.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
         w.webChromeClient = object : WebChromeClient() {
@@ -590,7 +745,9 @@ $form
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 val sc = r.url.scheme
-                return sc != "http" && sc != "https"
+                if (sc != "http" && sc != "https") return true
+                if (isGoogleSearch(r.url)) scrubGoogle()
+                return false
             }
 
             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
@@ -609,7 +766,10 @@ $form
             }
 
             override fun onPageFinished(v: WebView, url: String?) {
-                if (v === web) refreshBar()
+                if (v === web) {
+                    refreshBar()
+                    frame.stopSpin()
+                }
             }
         }
         // Долгое нажатие на плитку закладки на стартовой странице: убрать
@@ -841,9 +1001,25 @@ $form
             addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
 
-        frame = FrameLayout(this)
+        frame = PullLayout(this)
         frame.addView(lockView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         frame.addView(tabsView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val pullIcon = Ico(this, Ico.REFRESH, cAccent)
+        val pullBox = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(cSurface)
+            }
+            elevation = dp(6).toFloat()
+            addView(pullIcon, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        }
+        frame.addView(pullBox, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        frame.attach(pullBox, pullIcon)
+        frame.canPull = { tabsView.visibility != View.VISIBLE && !locked && !web.canScrollVertically(-1) }
+        frame.onRefresh = {
+            if (isHome(web.url ?: "")) loadHome() else web.reload()
+            ui.postDelayed({ frame.stopSpin() }, 8000)
+        }
 
         // --- нижняя панель: назад · домой · закладки · вкладки · меню ---
         backIco = Ico(this, Ico.BACK, cText)
@@ -933,10 +1109,6 @@ $form
             ) { d.dismiss(); showFocus() })
             c.addView(row("Статистика", "Сегодня: ${used / 60} из $limitMin мин", lead = "📊") {
                 d.dismiss(); showStats()
-            })
-            c.addView(row("Обновить страницу", lead = "🔄") {
-                d.dismiss()
-                if (isHome(web.url ?: "")) loadHome() else web.reload()
             })
             c.addView(row("Настройки", lead = "⚙️") { d.dismiss(); showSettings() })
         }
@@ -1121,6 +1293,10 @@ $form
             c.addView(toggleRow("Поиск Google с ИИ", "Выкл — DuckDuckGo", useGoogle) {
                 useGoogle = it
                 toast(if (it) "Поиск: Google" else "Поиск: DuckDuckGo")
+            })
+            c.addView(toggleRow("Приватный поиск Google", "История поиска в аккаунте не пишется",
+                prefs.getBoolean("gpriv", true)) {
+                prefs.edit().putBoolean("gpriv", it).apply()
             })
 
             c.addView(section("Блокировки"))
