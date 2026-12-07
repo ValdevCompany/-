@@ -140,7 +140,7 @@ class MainActivity : AppCompatActivity() {
         }
         val frame = FrameLayout(this).apply {
             addView(web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(this@MainActivity.overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
